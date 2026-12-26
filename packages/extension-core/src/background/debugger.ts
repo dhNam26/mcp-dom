@@ -69,6 +69,7 @@ export class DebuggerSessions {
 
   /** Adds the `debugger` listeners. Call it synchronously when the background starts */
   addListeners(): () => void {
+    if (!browser.debugger) return () => {};
     const onEvent = (
       source: Browser.debugger.DebuggerSession,
       method: string,
@@ -305,6 +306,7 @@ export class DebuggerSessions {
    * Detaches from the tabs this extension is still attached to from before the service worker restarted, so Chrome's debugging bar doesn't stay. The daemon attaches again when an agent uses them
    */
   async detachStale(): Promise<void> {
+    if (!browser.debugger) return;
     const targets = await browser.debugger.getTargets();
     await Promise.all(
       targets

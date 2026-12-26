@@ -1,0 +1,7 @@
+{
+  "name": "node",
+  "version": "24.22.2",
+  "bin": {
+    "node": "node.exe"
+  }
+}

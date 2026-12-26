@@ -224,7 +224,13 @@ export type AppInfo = {
   name: string;
 };
 
+export type DomCommand = {
+  name: string;
+  args: string[];
+  flags: Record<string, string | true>;
+};
 export type ExtensionState = {
+  domControl?: boolean;
   tabs: ExposedTab[];
   /** The user pressed **Stop** (or Cancel on Chrome's debugging bar) and hasn't pressed **Resume** */
   paused: boolean;
@@ -239,6 +245,7 @@ export type ExtensionState = {
 // --- Daemon → extension requests ---
 
 export type ExtensionRequestMap = {
+  dom: { params: { tabId: number; command: DomCommand }; result: string };
   /** Attaches the debugger to the tab, if it isn't already. Returns its target info (from `Target.getTargetInfo`), whose `targetId` is the tab's CDP target ID */
   attach: {
     params: { tabId: number };

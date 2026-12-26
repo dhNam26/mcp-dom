@@ -38,6 +38,7 @@ import { updateBadge } from "./badge";
 import { getDeniedCdpMessage, getNavigationUrl } from "./cdp-policy";
 import { RelayConnection, type Welcome } from "./connection";
 import { DebuggerSessions } from "./debugger";
+import { runDomCommand } from "./dom";
 import {
   type ExposureRules,
   getTabUrl,
@@ -334,6 +335,7 @@ export class BrowserControl {
     switch (request.method) {
       case "createTab":
         return request.params.app.id;
+      case "dom":
       case "cdp":
       case "closeTab":
       case "activateTab": {
@@ -368,7 +370,143 @@ export class BrowserControl {
       throw new Error(PAUSED_MESSAGE);
     }
     switch (request.method) {
+      case "dom": {
+        const { tabId, command } = request.params;
+        const check = async () => {
+          if ((await pausedItem.getValue()) || !this.#daemon?.paired) {
+            throw new Error(PAUSED_MESSAGE);
+          }
+          return this.#requireExposedTab(tabId);
+        };
+        await check();
+        if (command.name === "goto") {
+          const url = command.args[0]!;
+          if (!/^https?:/i.test(url)) throw new Error("Use HTTP or HTTPS");
+          await this.#requireAllowedUrl(url);
+          await this.#waitForTabLoad(tabId, {
+            trigger: () => browser.tabs.update(tabId, { url }),
+          });
+          await this.#sendState();
+          return "";
+        }
+        if (command.name === "reload") {
+          await this.#waitForTabLoad(tabId, {
+            trigger: () => browser.tabs.reload(tabId),
+          });
+          await this.#sendState();
+          return "";
+        }
+        if (command.name === "back" || command.name === "forward") {
+          const isBack = command.name === "back";
+          await this.#waitForTabLoad(tabId, {
+            trigger: async () => {
+              try {
+                if (isBack) await browser.tabs.goBack(tabId);
+                else await browser.tabs.goForward(tabId);
+              } catch (error) {
+                const msg = error instanceof Error ? error.message : String(error);
+                if (!/history/i.test(msg)) throw error;
+                // Chromium's History Manipulation Intervention can make tabs.goBack/goForward skip entries created without a user gesture; fall back to window.history
+                const [res] = await browser.scripting.executeScript({
+                  target: { tabId },
+                  world: "ISOLATED",
+                  func: (goBack: boolean) => {
+                    if (history.length <= 1) return false;
+                    if (goBack) history.back();
+                    else history.forward();
+                    return true;
+                  },
+                  args: [isBack],
+                });
+                if (!res?.result) {
+                  throw new Error(`There's no page to go ${command.name} to`);
+                }
+              }
+            },
+          });
+          await this.#sendState();
+          return "";
+        }
+        if (command.name === "wait" && /^\d+$/.test(command.args[0] ?? "")) {
+          await new Promise((r) =>
+            setTimeout(r, Math.min(60_000, Number(command.args[0]))),
+          );
+          return "";
+        }
+        const rawTimeout = Number(command.flags.timeout);
+        const defaultTimeout = command.name === "wait" ? 10_000 : 5_000;
+        const timeoutMs = Number.isFinite(rawTimeout) && rawTimeout >= 0
+          ? Math.min(60_000, rawTimeout)
+          : defaultTimeout;
+        const mayNavigate =
+          command.name === "click" ||
+          command.name === "press" ||
+          ((command.name === "fill" || command.name === "type") &&
+            !!command.flags.submit);
+        const deadline = Date.now() + timeoutMs;
+        let lastError: string | undefined;
+        do {
+          const tab = await check();
+          if (tab.status !== "loading") {
+            let navWatcher: {
+              dispose: () => void;
+              waitIfStarted: (
+                detectMs?: number,
+                loadTimeoutMs?: number,
+              ) => Promise<boolean>;
+            } | null = null;
+            try {
+              if (mayNavigate) {
+                navWatcher = this.#watchTabNavigation(tabId);
+              }
+              const [frame] = await browser.scripting.executeScript({
+                target: { tabId },
+                world: "ISOLATED",
+                func: runDomCommand,
+                args: [command],
+              });
+              if (!frame?.result) {
+                lastError = "DOM script unavailable on this page";
+              } else {
+                const result = frame.result;
+                if ("error" in result && !("retry" in result)) {
+                  navWatcher?.dispose();
+                  throw new Error(result.error);
+                }
+                if ("value" in result) {
+                  if (navWatcher) {
+                    const navigated = await navWatcher.waitIfStarted();
+                    if (navigated) {
+                      await this.#sendState();
+                    }
+                  }
+                  return result.value;
+                }
+                lastError = result.error;
+              }
+            } catch (error) {
+              navWatcher?.dispose();
+              const msg = error instanceof Error ? error.message : String(error);
+              // Retry transient script-injection errors while the tab navigates
+              if (
+                !/Frame with ID|Cannot access contents|receiving end does not exist|was removed/i.test(
+                  msg,
+                )
+              ) {
+                throw error;
+              }
+              lastError = msg;
+            } finally {
+              navWatcher?.dispose();
+            }
+          }
+          if (Date.now() >= deadline) break;
+          await new Promise((r) => setTimeout(r, 100));
+        } while (Date.now() < deadline);
+        throw new Error(lastError ?? "DOM target not ready before timeout");
+      }
       case "attach": {
+        if (!browser.debugger) throw new Error("Debugger disabled in DOM mode");
         const { tabId } = request.params;
         await this.#requireExposedTab(tabId);
         // Again once attached: Stop or a navigation may have come meanwhile
@@ -428,8 +566,155 @@ export class BrowserControl {
     await this.#requireAllowedUrl(url);
     const tabId = await openAgentTab(url, app.id);
     await groupTab(tabId, app);
-    this.#scheduleState();
+    if (!browser.debugger && url !== "about:blank") {
+      await this.#waitForTabLoad(tabId, { timeoutMs: 10_000 });
+      await this.#sendState();
+    } else {
+      this.#scheduleState();
+    }
     return { tabId };
+  }
+
+  /** Watches a tab for navigation starting during a DOM action, and waits for it to finish loading if it does */
+  #watchTabNavigation(tabId: number) {
+    let started = false;
+    let finished = false;
+    let disposed = false;
+    let onStart: (() => void) | null = null;
+    let onFinish: (() => void) | null = null;
+    const onUpdated = (
+      id: number,
+      changeInfo: Browser.tabs.OnUpdatedInfo,
+    ) => {
+      if (id !== tabId) return;
+      if (changeInfo.status === "loading" || changeInfo.url !== undefined) {
+        started = true;
+        onStart?.();
+      }
+      if (started && changeInfo.status === "complete") {
+        finished = true;
+        onFinish?.();
+      }
+    };
+    const onRemoved = (id: number) => {
+      if (id !== tabId) return;
+      finished = true;
+      onStart?.();
+      onFinish?.();
+    };
+    browser.tabs.onUpdated.addListener(onUpdated);
+    browser.tabs.onRemoved.addListener(onRemoved);
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
+      browser.tabs.onUpdated.removeListener(onUpdated);
+      browser.tabs.onRemoved.removeListener(onRemoved);
+    };
+    return {
+      dispose,
+      waitIfStarted: async (
+        detectMs = 150,
+        loadTimeoutMs = 10_000,
+      ): Promise<boolean> => {
+        try {
+          if (!started && !finished) {
+            await new Promise<void>((resolve) => {
+              const timer = setTimeout(() => {
+                onStart = null;
+                resolve();
+              }, detectMs);
+              onStart = () => {
+                clearTimeout(timer);
+                onStart = null;
+                resolve();
+              };
+            });
+          }
+          if (!started && !finished) {
+            const tab = await browser.tabs.get(tabId).catch(() => null);
+            if (tab?.status === "loading") started = true;
+          }
+          if (!started) return false;
+          if (!finished) {
+            await new Promise<void>((resolve) => {
+              const timer = setTimeout(() => {
+                onFinish = null;
+                resolve();
+              }, loadTimeoutMs);
+              onFinish = () => {
+                clearTimeout(timer);
+                onFinish = null;
+                resolve();
+              };
+            });
+          }
+          return true;
+        } finally {
+          dispose();
+        }
+      },
+    };
+  }
+
+  /** Runs an explicit navigation (or waits for a newly created tab) until the tab finishes loading, up to `timeoutMs` */
+  async #waitForTabLoad(
+    tabId: number,
+    options: { trigger?: () => Promise<unknown>; timeoutMs?: number } = {},
+  ): Promise<void> {
+    const { trigger, timeoutMs = 10_000 } = options;
+    let sawLoading = false;
+    let done = false;
+    let resolveDone: (() => void) | null = null;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolveDone?.();
+    };
+    const onUpdated = (
+      id: number,
+      changeInfo: Browser.tabs.OnUpdatedInfo,
+    ) => {
+      if (id !== tabId) return;
+      if (changeInfo.status === "loading") {
+        sawLoading = true;
+      } else if (changeInfo.status === "complete") {
+        finish();
+      }
+    };
+    const onRemoved = (id: number) => {
+      if (id === tabId) finish();
+    };
+    browser.tabs.onUpdated.addListener(onUpdated);
+    browser.tabs.onRemoved.addListener(onRemoved);
+    try {
+      if (trigger) {
+        await trigger();
+      }
+      const current = await browser.tabs.get(tabId).catch(() => null);
+      if (!current) return;
+      if (!trigger && current.status === "complete") return;
+      if (current.status === "loading") sawLoading = true;
+      if (done) return;
+      await new Promise<void>((resolve) => {
+        resolveDone = resolve;
+        const maxTimer = setTimeout(finish, timeoutMs);
+        // If Chrome never enters `loading` (e.g. same-document hash navigation or fake browser in unit tests), don't hang for 10s
+        const idleTimer = setTimeout(async () => {
+          if (done || sawLoading) return;
+          const tab = await browser.tabs.get(tabId).catch(() => null);
+          if (!tab || tab.status !== "loading") finish();
+        }, 300);
+        const origFinish = resolveDone;
+        resolveDone = () => {
+          clearTimeout(maxTimer);
+          clearTimeout(idleTimer);
+          origFinish();
+        };
+      });
+    } finally {
+      browser.tabs.onUpdated.removeListener(onUpdated);
+      browser.tabs.onRemoved.removeListener(onRemoved);
+    }
   }
 
   /** The tab, if agents may use it; throws a message for the model otherwise */
@@ -701,6 +986,7 @@ export class BrowserControl {
     ]);
     return {
       paused,
+      domControl: !browser.debugger,
       pairing: "paired",
       ...profile,
       tabs: tabs

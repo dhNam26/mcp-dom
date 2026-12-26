@@ -1095,6 +1095,23 @@ describe("Android Chromium browsers (BrowserMCP/mcp#223)", () => {
 });
 
 describe("tab groups", () => {
+  it("keeps Codex tabs assigned without a browser group", async () => {
+    chrome.addTab({ id: 1, active: true });
+    const { ws } = await startPaired(await createDaemonKey());
+    const app = { id: "codex-mcp-client", name: "Codex" };
+    const response = await request(ws, {
+      method: "createTab",
+      params: { app },
+    });
+    const { tabId } = response.result as { tabId: number };
+    expect(chrome.groups.size).toBe(0);
+    await vi.waitFor(async () =>
+      expect(
+        (await latestState(ws)).tabs.find((t) => t.tabId === tabId)?.appId,
+      ).toBe(app.id),
+    );
+  });
+
   it("opens agents' tabs in the background in a named group per app, each app in its own color", async () => {
     chrome.addTab({ id: 1, active: true });
     const { ws } = await startPaired(await createDaemonKey());
@@ -1733,5 +1750,122 @@ describe("this browser profile (several browsers on one daemon)", () => {
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(events(ws, "state")).toHaveLength(sent + 1);
     expect(FakeWebSocket.instances).toHaveLength(sockets);
+  });
+});
+
+describe("DOM mode (without debugger permission)", () => {
+  it("reports domControl: true, refuses attach, and runs DOM commands in ISOLATED world", async () => {
+    const savedDebugger = (fakeBrowser as { debugger?: unknown }).debugger;
+    delete (fakeBrowser as { debugger?: unknown }).debugger;
+    const executeScript = vi.fn(async () => [{ result: { value: "Example Title" } }]);
+    const savedScripting = (fakeBrowser as { scripting?: unknown }).scripting;
+    (fakeBrowser as { scripting?: unknown }).scripting = { executeScript };
+    try {
+      chrome.addTab({ id: 1, url: "https://example.com/", title: "Example" });
+      const { ws } = await startPaired(await createDaemonKey());
+
+      expect((await latestState(ws)).domControl).toBe(true);
+
+      const attachRes = await request(ws, {
+        method: "attach",
+        params: { tabId: 1 },
+      });
+      expect(attachRes.error).toMatch(/Debugger disabled in DOM mode/);
+
+      const domRes = await request(ws, {
+        method: "dom",
+        params: { tabId: 1, command: { name: "get", args: ["title"], flags: {} } },
+      });
+      expect(domRes.error).toBeUndefined();
+      expect(domRes.result).toBe("Example Title");
+      expect(executeScript).toHaveBeenCalledWith(
+        expect.objectContaining({
+          target: { tabId: 1 },
+          world: "ISOLATED",
+        }),
+      );
+    } finally {
+      (fakeBrowser as { debugger?: unknown }).debugger = savedDebugger;
+      (fakeBrowser as { scripting?: unknown }).scripting = savedScripting;
+    }
+  });
+
+  it("retries DOM commands that return { retry: true } and reports the real error on timeout", async () => {
+    const savedDebugger = (fakeBrowser as { debugger?: unknown }).debugger;
+    delete (fakeBrowser as { debugger?: unknown }).debugger;
+    let calls = 0;
+    const executeScript = vi.fn(async () => {
+      calls++;
+      if (calls < 2) {
+        return [{ result: { retry: true, error: "#btn matched 0 elements" } }];
+      }
+      return [{ result: { value: "clicked" } }];
+    });
+    const savedScripting = (fakeBrowser as { scripting?: unknown }).scripting;
+    (fakeBrowser as { scripting?: unknown }).scripting = { executeScript };
+    try {
+      chrome.addTab({ id: 1, url: "https://example.com/" });
+      const { ws } = await startPaired(await createDaemonKey());
+
+      const okRes = await request(ws, {
+        method: "dom",
+        params: {
+          tabId: 1,
+          command: { name: "click", args: ["#btn"], flags: {} },
+        },
+      });
+      expect(okRes.error).toBeUndefined();
+      expect(okRes.result).toBe("clicked");
+      expect(calls).toBe(2);
+
+      executeScript.mockImplementation(async () => [
+        { result: { retry: true, error: "#missing matched 0 elements" } },
+      ]);
+      const failRes = await request(ws, {
+        method: "dom",
+        params: {
+          tabId: 1,
+          command: {
+            name: "click",
+            args: ["#missing"],
+            flags: { timeout: "50" },
+          },
+        },
+      });
+      expect(failRes.error).toBe("#missing matched 0 elements");
+    } finally {
+      (fakeBrowser as { debugger?: unknown }).debugger = savedDebugger;
+      (fakeBrowser as { scripting?: unknown }).scripting = savedScripting;
+    }
+  });
+
+  it("enforces allowed URLs and paused state in DOM mode", async () => {
+    const savedDebugger = (fakeBrowser as { debugger?: unknown }).debugger;
+    delete (fakeBrowser as { debugger?: unknown }).debugger;
+    try {
+      chrome.addTab({ id: 1, url: "https://example.com/" });
+      const { ws, control } = await startPaired(await createDaemonKey());
+
+      const badUrl = await request(ws, {
+        method: "dom",
+        params: {
+          tabId: 1,
+          command: { name: "goto", args: ["chrome://settings"], flags: {} },
+        },
+      });
+      expect(badUrl.error).toMatch(/Use HTTP or HTTPS/);
+
+      await control.stop();
+      const pausedRes = await request(ws, {
+        method: "dom",
+        params: {
+          tabId: 1,
+          command: { name: "get", args: ["url"], flags: {} },
+        },
+      });
+      expect(pausedRes.error).toBe(PAUSED_MESSAGE);
+    } finally {
+      (fakeBrowser as { debugger?: unknown }).debugger = savedDebugger;
+    }
   });
 });

@@ -233,9 +233,7 @@ export async function drag(page: Page, from: PointerTarget, to: PointerTarget) {
 
 // --- Cursor overlay ---
 
-/**
- * Shows where the agent acts, unlike the user's own cursor (a small black arrow): a large blue arrow with a glow and a "Browser MCP" label, gliding to each point in about 300 ms. It's `aria-hidden` (out of snapshots), `pointer-events: none` (out of hit-testing) and lives on `<html>`, outside `body`
- */
+/** Local Windows Aero cursor artwork at 32px, with the original hotspots. */
 export async function moveCursor(page: Page, x: number, y: number) {
   await page
     .evaluate(
@@ -247,20 +245,18 @@ export async function moveCursor(page: Page, x: number, y: number) {
           host.id = id;
           host.setAttribute("aria-hidden", "true");
           host.style.cssText =
-            "position:fixed;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none;transition:transform 300ms ease-out;";
-          host.style.transform = `translate(${x}px, ${y}px)`;
-          host.attachShadow({ mode: "closed" }).innerHTML = `
-            <style>
-              .arrow { position:absolute; left:-3px; top:-3px; filter:drop-shadow(0 2px 3px rgba(0,0,0,.45)) drop-shadow(0 0 6px rgba(37,99,235,.9)); }
-              .label { position:absolute; left:22px; top:26px; padding:3px 9px; border-radius:999px; background:#2563eb; color:#fff; font:600 12px/16px system-ui,-apple-system,sans-serif; white-space:nowrap; border:1.5px solid #fff; box-shadow:0 2px 6px rgba(0,0,0,.35); }
-            </style>
-            <svg class="arrow" width="30" height="36" viewBox="0 0 20 24"><path d="M1 1 L1 19 L6 14.5 L9.5 22 L12.5 20.7 L9 13.3 L15.5 13 Z" fill="#2563eb" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>
-            <div class="label">Browser MCP</div>`;
+            "position:fixed;left:0;top:0;width:32px;height:32px;z-index:2147483647;pointer-events:none;transition:transform 120ms ease-out;background-size:contain;background-repeat:no-repeat;";
           document.documentElement.appendChild(host);
         }
-        host.style.transform = `translate(${x}px, ${y}px)`;
+        const target = document.elementFromPoint(x, y);
+        const hand = target && getComputedStyle(target).cursor === "pointer";
+        const image = hand
+          ? "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABr0lEQVR4nGNgwAKERNRCgHgvEG8EYg9samgKQJYfPHj8/7Zte/6DHDEQDvgDBP9//vz1X1xKG+QINno74D8MgNh0tXxQOgCIlwLxfCA2A2JjIDagqwNWrd70f+mytSD2fAfnwP92Dv4gdgXIITRxDLoDkNnfv3////jxMxD7IcghUMdU08UB8krGKOJfvnz9/+zZCxD7Cd0dgO4YmjkAVA7AgKmFO+0cgFzYIDsAFMQw8PHjJzh73/4j1HEAUHMgEO+ClnjtIIcgO4AYQKkDdoF8A/JdRVXLfxFxzf/0dsCBw0dOwQ0DVUJGpi50dUC4lq7t/5cvX8MNRGbT3AFQR9R5ekeCaz9SAUgPUP9PihwAdcSE4pJ6kh0AKxUpdgDUEXMWLV5FkgNA9QSosqKWA4wlZfT+37hxm2gHuHmEgRxgQxUHQB2RA6pgkAsdXGDOvKUgy6dRzXIkR7QbGDn9v3DhClaLQc21to6JsDJDl+oOgDoiGRQdoMLp+Ikz/69euwkuI6ZMnfsf1CYAyk8GYlGaWI7kCE4gzgfiw0B8CdpU7wWlFZpaPApGwSgYUQAAmTw5vMtJ8rQAAAAASUVORK5CYII="
+          : "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAA50lEQVR4nO3RvQrCMBQF4CTatT+CP/gWTj6Fr+hLmLEu3QQXEWrX4mBxKlhQcdDc2NZS2upgbpYcKFy6nI8TQqh9YtZoTrRFAChz1/oQAvAU0YfIAfoQFYAeRA2Aj2gA4CJaAHiIDsDt/kBAdAAgaXpRjPgCgCTJWSHiBwAkjo8SoRyQZdfyhsL6pxQA5YTY2Yr7BcBn/eHi/6UNgKIc3plSZ1/OLm7lgGq5/MU8HgSbfAWPK13h/a6fcoi8qXMAQBhGsMJOGaAd5nEolytQd4sO6FmTKaxA2WDJrPEMHWBiYmJiYoKVF5sQX2cscfU1AAAAAElFTkSuQmCC";
+        host.style.backgroundImage = "url(data:image/png;base64," + image + ")";
+        host.style.transform = `translate(${hand ? x - 6 : x}px, ${y}px)`;
       },
-      [x, y],
+      [x, y] as const,
     )
     .catch(() => {});
 }

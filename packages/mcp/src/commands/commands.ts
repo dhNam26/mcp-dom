@@ -139,7 +139,7 @@ async function settled(
   if (loadTimedOut) ctx.note("the page is still loading");
 }
 
-function normalizeUrl(url: string): string {
+export function normalizeUrl(url: string): string {
   if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return url;
   if (/^(localhost|127\.|\[::1\])/.test(url)) return `http://${url}`;
   return `https://${url}`;

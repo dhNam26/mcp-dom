@@ -1,0 +1,63 @@
+Scope: all 5 workspace projects
+? Verifying lockfile against supply-chain policies (516 entries)...
+Lockfile is up to date, resolution step is skipped
+Progress: resolved 1, reused 0, downloaded 0, added 0
+Packages: +350
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+Progress: resolved 350, reused 0, downloaded 19, added 0
+Packages are hard linked from the content-addressable store to the virtual store.
+  Content-addressable store is at: D:\mcp\.pnpm-store\v11
+  Virtual store is at:             node_modules/.pnpm
+Progress: resolved 350, reused 0, downloaded 62, added 13
+Progress: resolved 350, reused 0, downloaded 154, added 25
+Progress: resolved 350, reused 0, downloaded 257, added 52
+Progress: resolved 350, reused 0, downloaded 347, added 116
+Progress: resolved 350, reused 0, downloaded 348, added 145
+
+   ╭────────────────────────────────────────────────────────────────────────╮
+   │                                                                        │
+   │                  Update available! 11.25.0 → 12.30.1.                  │
+   │                  Changelog: https://pnpm.io/v/12.30.1                  │
+   │   To update, run: Invoke-WebRequest https://get.pnpm.io/install.ps1    │
+   │                 -UseBasicParsing | Invoke-Expression                   │
+   │                                                                        │
+   ╰────────────────────────────────────────────────────────────────────────╯
+
+Progress: resolved 350, reused 0, downloaded 350, added 307
+✓ Lockfile passes supply-chain policies (516 entries in 8.5s)
+Progress: resolved 350, reused 0, downloaded 350, added 349
+Progress: resolved 350, reused 0, downloaded 350, added 350, done
+.../esbuild@0.27.7/node_modules/esbuild postinstall$ node install.js
+.../esbuild@0.27.7/node_modules/esbuild postinstall: Done
+
+devDependencies:
++ node 24.22.2
++ oxfmt 0.77.0
++ oxlint 1.93.0
+
+packages/mcp prepare$ npm run build
+apps/extension postinstall$ wxt prepare
+packages/mcp prepare: > @browsermcp/mcp@2.5.0 build
+packages/mcp prepare: > tsup && shx chmod +x dist/index.js
+packages/mcp prepare: CLI Building entry: {"index":"src/index.ts","daemon":"src/daemon/main.ts"}
+packages/mcp prepare: CLI Using tsconfig: tsconfig.json
+packages/mcp prepare: CLI tsup v8.5.1
+packages/mcp prepare: CLI Using tsup config: D:\mcp\packages\mcp\tsup.config.ts
+packages/mcp prepare: CLI Target: node20
+packages/mcp prepare: CLI Cleaning output folder
+packages/mcp prepare: ESM Build start
+packages/mcp prepare: ESM dist\daemon.js         193.59 KB
+packages/mcp prepare: ESM dist\index.js          12.69 KB
+packages/mcp prepare: ESM dist\chunk-KXXMJCSY.js 11.36 KB
+packages/mcp prepare: ESM ⚡️ Build success in 280ms
+packages/mcp prepare: npm notice
+packages/mcp prepare: npm notice New major version of npm available! 11.20.0 -> 12.2.3
+packages/mcp prepare: npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+packages/mcp prepare: npm notice To update run: npm install -g npm@12.2.3
+packages/mcp prepare: npm notice
+packages/mcp prepare: Done
+apps/extension postinstall: WXT 0.21.5
+apps/extension postinstall: i Generating types...
+apps/extension postinstall: √ Finished in 11.5 s
+apps/extension postinstall: Done
+Done in 44.6s using pnpm v11.25.0

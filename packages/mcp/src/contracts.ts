@@ -148,6 +148,11 @@ export interface BrowserBackend {
     browser?: string;
   }): Promise<number>;
   closeTab(tabId: number): Promise<void>;
+  usesDom?(tabId: number | null, browser?: string): boolean;
+  dom?(
+    tabId: number,
+    command: import("@browsermcp/protocol").DomCommand,
+  ): Promise<string>;
   activateTab(tabId: number): Promise<void>;
   /** Puts a tab in the app's group, or out of any with `null` */
   groupTab(tabId: number, app: AppInfo | null): Promise<void>;

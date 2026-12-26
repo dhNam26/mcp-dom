@@ -602,6 +602,21 @@ export class RelayBackend implements BrowserBackend {
     await this.waitForTab(slot, tab, 3000, false);
   }
 
+  usesDom(tabId: number | null, browser?: string) {
+    const slot =
+      tabId === null
+        ? browser
+          ? this.slots.find((b) => b.id === browser)
+          : this.defaultSlot()
+        : this.refs.get(tabId)?.slot;
+    return !!slot?.connection?.state.domControl;
+  }
+
+  async dom(tabId: number, command: import("@browsermcp/protocol").DomCommand) {
+    const { tabId: tab, connection } = await this.usableTab(tabId);
+    return connection.request("dom", { tabId: tab, command });
+  }
+
   async activateTab(tabId: number): Promise<void> {
     const { tabId: tab, connection } = await this.usableTab(tabId);
     await connection.request("activateTab", { tabId: tab });

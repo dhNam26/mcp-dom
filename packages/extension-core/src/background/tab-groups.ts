@@ -8,6 +8,11 @@ import { TAB_GROUP_COLORS, type TabGroupColor } from "../types";
 /** `tabGroups.TAB_GROUP_ID_NONE` */
 const NO_GROUP = -1;
 
+// Codex uses session ownership without creating a Chrome tab group.
+function isCodex(id: string | null | undefined) {
+  return id === "codex-mcp-client" || id === "codex";
+}
+
 let queue: Promise<unknown> = Promise.resolve();
 
 /** The group, or `null` when it's gone or the browser has no tab groups (Android Chromium browsers) */
@@ -132,7 +137,7 @@ async function updateGroup(
     return;
   }
   const entry = ensureApp(groups, app);
-  if (tab.pinned || !browser.tabGroups) {
+  if (isCodex(app.id) || tab.pinned || !browser.tabGroups) {
     return;
   }
   const groupId = await findGroupInWindow(entry, tab.windowId);
@@ -166,7 +171,10 @@ export function updateTabAssignment(
     }
     const current = groups.tabApps[tabId] ?? null;
     let next = getAppIdForGroup(groups, tab.groupId);
-    if (!next && tab.pinned && tab.groupId === NO_GROUP) {
+    if (
+      !next &&
+      (isCodex(current) || (tab.pinned && tab.groupId === NO_GROUP))
+    ) {
       next = current;
     }
     if (next === current) {
@@ -220,7 +228,7 @@ export function reconcileAppGroups(): Promise<void> {
       }
       if (appId) {
         groups.tabApps[tab.id] = appId;
-      } else if (!tab.pinned) {
+      } else if (!tab.pinned && !isCodex(groups.tabApps[tab.id])) {
         delete groups.tabApps[tab.id];
       }
     }

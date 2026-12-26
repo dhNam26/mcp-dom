@@ -11,6 +11,7 @@ import type { Dialog } from "playwright-core";
 import { waitForLoad } from "@/commands/actions";
 import { cleanupCdp, newCdpState } from "@/commands/cdp";
 import {
+  normalizeUrl,
   availableCommands,
   type CommandDef,
   COMMANDS_BY_NAME,
@@ -329,13 +330,39 @@ class Engine implements CommandEngine {
           session,
           tabId,
           ctx,
-          def.reads
-            ? (c) =>
-                this.readAgainIfReattached(session, c, def, () => {
-                  printed.length = 0;
-                  notes.length = 0;
-                })
-            : def.run,
+          this.backend.usesDom?.(tabId, this.tabBrowser(session)) &&
+            !["tab", "browser", "help"].includes(name) &&
+            !(
+              name === "wait" &&
+              args.positional[0] &&
+              !args.positional[0].quoted &&
+              /^\d+$/.test(args.positional[0].text)
+            )
+            ? async (c) => {
+                const values = args.positional.map((t) => t.text);
+                if (name === "goto") {
+                  if (!values[0]) throw new StepError("Missing URL");
+                  values[0] = normalizeUrl(values[0]);
+                  if (tabId === null) {
+                    await c.tabs.create(values[0]);
+                    return;
+                  }
+                }
+                if (tabId === null) throw new StepError(NO_TAB_MESSAGE);
+                const result = await this.backend.dom!(tabId, {
+                  name,
+                  args: values,
+                  flags: args.flags,
+                });
+                if (result) c.print(result);
+              }
+            : def.reads
+              ? (c) =>
+                  this.readAgainIfReattached(session, c, def, () => {
+                    printed.length = 0;
+                    notes.length = 0;
+                  })
+              : def.run,
           stepTimeout(def, args),
         );
         tabId = this.currentTab(session);
@@ -537,14 +564,19 @@ class Engine implements CommandEngine {
       tabs: {
         list: () => this.listTabs(session),
         create: async (url, browser) => {
+          const dom = this.backend.usesDom?.(
+            null,
+            browser ? this.findBrowser(browser).id : this.tabBrowser(session),
+          );
           const tabId = await this.backend.createTab({
+            ...(dom && url ? { url } : {}),
             app: session.app,
             browser: browser
               ? this.findBrowser(browser).id
               : this.tabBrowser(session),
           });
           this.adopt(session, tabId, true);
-          if (url) {
+          if (url && !dom) {
             const page = (await this.tabState(session)).page;
             await page.goto(url, { waitUntil: "commit", timeout: 30_000 });
             await waitForLoad(page);
